@@ -10,10 +10,10 @@ st.set_page_config(
     page_title="IVP・AWS 統合スケジュールカレンダー",
     page_icon="📅",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed"
 )
 
-# Streamlit ヘッダー・フッター・メニュー・デプロイ/Forkボタンの非表示（サイドバー展開ボタンは保持）
+# Streamlit ヘッダー・フッター・メニュー・サイドバー関連UIの非表示
 st.markdown("""
     <style>
     #MainMenu {visibility: hidden; display: none !important;}
@@ -22,12 +22,9 @@ st.markdown("""
     [data-testid="stToolbar"] {visibility: hidden; display: none !important;}
     [data-testid="stDecoration"] {visibility: hidden; display: none !important;}
     [data-testid="stStatusWidget"] {visibility: hidden; display: none !important;}
-    /* サイドバー開閉トグルボタンは常に表示 */
-    [data-testid="collapsedControl"] {
-        display: block !important;
-        visibility: visible !important;
-        z-index: 1000 !important;
-    }
+    section[data-testid="stSidebar"] {display: none !important;}
+    [data-testid="collapsedControl"] {display: none !important;}
+    [data-testid="stSidebarCollapsedControl"] {display: none !important;}
     </style>
 """, unsafe_allow_html=True)
 
@@ -265,89 +262,22 @@ if 'refresh_trigger' not in st.session_state:
     st.session_state['refresh_trigger'] = False
 if 'last_login_html' not in st.session_state:
     st.session_state['last_login_html'] = None
+if 'fetch_details' not in st.session_state:
+    st.session_state['fetch_details'] = False
 
 
 # ==========================================
-# Sidebar UI & Controls
+# App Configuration & Debug Flag
 # ==========================================
-st.sidebar.markdown("### 📅 統合カレンダー")
-
 # AWS Pages Config (Fixed to 5 pages / 5 months)
 max_aws_pages = 5
-st.sidebar.markdown("#### ☁️ AWSカレンダー")
-st.sidebar.caption("📅 自動取得 (5ヶ月分)")
-fetch_details = st.sidebar.checkbox("AWSの詳細時間も取得する", value=False, help="チェックを入れると各セミナーの詳細ページから開始・終了時間（例：13:00〜16:00）を並列処理で取得します。チェックを外すと終日イベントとして非常に高速に読み込みます。")
+fetch_details = st.session_state['fetch_details']
 
-# IVP Credentials Section
-st.sidebar.markdown("---")
-st.sidebar.markdown("#### 🍊 IVPカレンダー")
-
-if st.session_state['ivp_session']:
-    st.sidebar.success("🟢 IVPログイン成功")
-    if st.sidebar.button("🚪 ログオフ", use_container_width=True):
-        st.session_state['ivp_id'] = ""
-        st.session_state['ivp_pw'] = ""
-        st.session_state['ivp_session'] = None
-        st.session_state['ivp_login_error'] = None
-        st.session_state['last_login_html'] = None
-        st.cache_data.clear()
-        st.rerun()
-else:
-    st.sidebar.subheader("🔒 IVP ログイン設定")
-    st.sidebar.caption("IVP会員スケジュールを取得するために入力してください (5ヶ月分同期中)")
-
-    with st.sidebar.form("ivp_login_form"):
-        input_id = st.text_input("IVP ID (Partner No.)", value=st.session_state['ivp_id'], max_chars=6, help="数字6桁 of Partner ID")
-        input_pw = st.text_input("パスワード", value=st.session_state['ivp_pw'], type="password")
-        login_submitted = st.form_submit_button("🔑 ログイン", use_container_width=True)
-
-    # Login action
-    if login_submitted:
-        st.session_state['ivp_id'] = input_id
-        st.session_state['ivp_pw'] = input_pw
-        st.session_state['ivp_session'] = None
-        st.session_state['ivp_login_error'] = None
-        st.session_state['last_login_html'] = None
-
-        if not input_id or not input_pw:
-            st.session_state['ivp_login_error'] = "IDとパスワードを入力してください。"
-        else:
-            with st.sidebar.spinner("IVPログイン試行中..."):
-                session, error, debug_html = login_ivp(input_id, input_pw)
-                st.session_state['last_login_html'] = debug_html
-                if session:
-                    st.session_state['ivp_session'] = session
-                    st.cache_data.clear()
-                    st.rerun()
-                else:
-                    st.session_state['ivp_login_error'] = error
-
-    elif input_id and input_pw and not st.session_state['ivp_login_error']:
-        with st.sidebar.spinner("IVPログイン試行中..."):
-            session, error, debug_html = login_ivp(input_id, input_pw)
-            st.session_state['last_login_html'] = debug_html
-            if session:
-                st.session_state['ivp_session'] = session
-                st.cache_data.clear()
-                st.rerun()
-            else:
-                st.session_state['ivp_login_error'] = error
-
-    if st.session_state['ivp_login_error']:
-        st.sidebar.error(st.session_state['ivp_login_error'])
-        if st.sidebar.button("ログインを再試行"):
-            st.session_state['ivp_login_error'] = None
-            st.session_state['ivp_session'] = None
-            st.rerun()
-
-# Refresh button
-st.sidebar.markdown("---")
-if st.sidebar.button("🔄 カレンダーデータを更新", use_container_width=True):
-    st.cache_data.clear()
-    st.rerun()
-
-# Diagnostics tool (visible only to developers/ad-hoc users)
-show_debug = st.sidebar.checkbox("🔧 IVP 解析デバッガを表示", value=False)
+# Diagnostics tool (enabled only via URL query parameter: ?debug=1)
+debug_param = st.query_params.get("debug", "") if hasattr(st, "query_params") else ""
+if isinstance(debug_param, list):
+    debug_param = debug_param[0] if debug_param else ""
+show_debug = str(debug_param).lower() in ("1", "true", "yes")
 
 
 # ==========================================
@@ -468,6 +398,22 @@ else:
             st.session_state['last_login_html'] = None
             st.cache_data.clear()
             st.rerun()
+
+
+# ==========================================
+# Compact Control Bar (AWS Options & Refresh)
+# ==========================================
+ctrl_col_opt, ctrl_col_refresh = st.columns([3, 1])
+with ctrl_col_opt:
+    st.checkbox(
+        "⏱️ AWSの詳細時間も取得する（5ヶ月分自動取得）",
+        key="fetch_details",
+        help="チェックを入れると各セミナーの詳細ページから開始・終了時間（例：13:00〜16:00）を並列処理で取得します。チェックを外すと終日イベントとして非常に高速に読み込みます。"
+    )
+with ctrl_col_refresh:
+    if st.button("🔄 カレンダーデータを更新", use_container_width=True):
+        st.cache_data.clear()
+        st.rerun()
 
 
 # ==========================================
@@ -753,7 +699,7 @@ if show_debug:
             with tab_diag_html:
                 st.text_area("HTMLソース (一部)", diag_info["html_snippet"], height=400)
     else:
-        st.warning("デバッガを使用するには、まず左側のサイドバーからIVPにログインしてください。")
+        st.warning("デバッガを使用するには、まず画面上部の「IVPカレンダー連携」フォームからIVPにログインしてください。")
         if st.session_state.get('last_login_html'):
             st.markdown("#### ⚠️ 直近のログイン試行時のレスポンスHTML:")
             st.caption("ID/PW送信後に返された生のHTMLです。エラーメッセージや変更点を確認できます。")
